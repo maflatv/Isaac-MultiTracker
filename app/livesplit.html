@@ -36,7 +36,18 @@
         <label><input type="checkbox" data-setting="showPb"> <span data-i18n="timer.showPb"></span></label>
         <label><input type="checkbox" data-setting="showSob"> <span data-i18n="timer.showSob"></span></label>
       </div>
+      <div class="row-actions" id="timerWindowRow" hidden>
+        <button type="button" id="timerWindow" class="primary" data-i18n="timer.openWindow"></button>
+      </div>
       <p class="note"><span data-i18n="timer.obsLink"></span> <code id="timerLink"></code> <button type="button" class="link" id="timerCopy" data-i18n="timer.copy"></button></p>
+    </section>
+    <section id="keysSection">
+      <h2 data-i18n="keys.title"></h2>
+      <div class="checks single"><label><input type="checkbox" data-setting="hotkeysOn"> <span data-i18n="keys.enabled"></span></label></div>
+      <p class="note" data-i18n="keys.note"></p>
+      <p class="note error" id="keysUnavailable" data-i18n="keys.unavailable" hidden></p>
+      <ul id="hotkeys" class="ls-keys"></ul>
+      <div class="row-actions"><button type="button" id="keysDefault" data-i18n="keys.defaults"></button></div>
     </section>
     <section>
       <h2 data-i18n="mode.title"></h2>

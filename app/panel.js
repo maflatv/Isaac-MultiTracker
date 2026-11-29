@@ -965,6 +965,8 @@ async function init() {
   $('previewTabs').querySelector('[data-part="timer"]').hidden = state.edition !== 'avanzada';
   document.documentElement.lang = lang;
   I18N.apply(lang, document);
+  // En la aplicación de escritorio, las ventanas se fijan encima de las demás con el clic derecho (desktop/main.js).
+  if (desktop) for (const id of ['openWindow', 'raceOpen']) $(id).title = tr('window.pinHint');
   // Para saber qué versión tiene abierta quien informa de un fallo. «dev» al ejecutar desde el código.
   $('appVersion').textContent = tr('about.version', { version: state.version || 'dev' });
   initUpdates(state.update);

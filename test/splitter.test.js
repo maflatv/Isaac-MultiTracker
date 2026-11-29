@@ -26,7 +26,9 @@ async function setup(settings, stored) {
   const timer = createTimer({ file: path.join(dir, 'timer.json'), now: () => clock.t });
   const run = { slot: 1, frames: 0, floors: [] };
   const gameData = () => ({ collection: [1], achievements: new Map(), achievementName: id => `#${id}` });
-  const splitter = createSplitter({ dataDir: dir, timer, gameData, selectedSave: () => ({ id: '123/1', file: saveFile }), currentRun: () => run });
+  // syncs: veces que el splitter pidió volver a registrar los atajos (lo que hace desktop/main.js).
+  const hotkeySyncs = { n: 0 };
+  const splitter = createSplitter({ dataDir: dir, timer, gameData, selectedSave: () => ({ id: '123/1', file: saveFile }), currentRun: () => run, now: () => clock.t, onHotkeys: () => hotkeySyncs.n++ });
   const api = async body => JSON.parse((await splitter.respond({ method: 'POST', pathname: '/api/livesplit', readJsonBody: async () => body })).body);
   const get = async p => JSON.parse((await splitter.respond({ method: 'GET', pathname: p })).body);
   await api({ action: 'settings', settings: { enabled: true, ...settings } });
@@ -39,7 +41,7 @@ async function setup(settings, stored) {
   const tick = () => splitter.tick();
   // Tiempos de los splits hechos (null = saltado).
   const times = () => timer.splits.map(s => s.time);
-  return { timer, splitter, api, get, ev, tick, writeSave, run, dir, clock, times, done };
+  return { timer, splitter, api, get, ev, tick, writeSave, run, dir, clock, times, done, hotkeySyncs };
 }
 
 const ROUTE = {
@@ -210,6 +212,95 @@ test('botones del cronómetro: split, deshacer, pausa y reinicio', async () => {
     await t.api({ action: 'timer', op: 'resume' });
     const s = await t.api({ action: 'timer', op: 'reset' });
     assert.strictEqual(s.timer.phase, 'NotRunning');
+  } finally { t.done(); }
+});
+
+test('atajos: apagados por defecto, en el teclado numérico, y se guardan con los ajustes', async () => {
+  const t = await setup({ mode: 'route' });
+  try {
+    let s = await t.api({ action: 'settings', settings: {} });
+    assert.strictEqual(s.settings.hotkeysOn, false);
+    assert.deepStrictEqual(s.settings.hotkeys, { start: 'num0', split: 'num1', skip: 'num2', undo: 'num8', pause: 'num5', reset: 'num3' });
+    assert.strictEqual(s.hotkeys.available, true);
+    assert.strictEqual(t.splitter.hotkeys.bindings().active, false);
+    const before = t.hotkeySyncs.n;
+    s = await t.api({ action: 'settings', settings: { hotkeysOn: true, hotkeys: { split: 'Ctrl+Shift+F5', skip: '', undo: 'rm -rf', nope: 'A' } } });
+    assert.strictEqual(t.hotkeySyncs.n, before + 1, 'avisa para volver a registrarlos');
+    assert.strictEqual(s.settings.hotkeys.split, 'Ctrl+Shift+F5');
+    assert.strictEqual(s.settings.hotkeys.skip, '', 'una tecla se puede quitar');
+    assert.strictEqual(s.settings.hotkeys.undo, 'num8', 'una tecla que no vale no cambia nada');
+    assert.ok(!('nope' in s.settings.hotkeys));
+    await t.api({ action: 'settings', settings: { rows: 12 } });
+    assert.strictEqual(t.hotkeySyncs.n, before + 1, 'otros ajustes no tocan los atajos');
+    const stored = JSON.parse(fs.readFileSync(path.join(t.dir, 'livesplit.json'), 'utf8'));
+    assert.strictEqual(stored.settings.hotkeysOn, true);
+    assert.strictEqual(stored.settings.hotkeys.split, 'Ctrl+Shift+F5');
+    const b = t.splitter.hotkeys.bindings();
+    assert.strictEqual(b.active, true);
+    assert.deepStrictEqual(b.list.map(x => x.action), ['start', 'split', 'undo', 'pause', 'reset'], 'sin las acciones sin tecla');
+  } finally { t.done(); }
+});
+
+test('atajos: misma tecla en dos acciones, solo se registra la primera; capturar una tecla los suelta', async () => {
+  const t = await setup({ mode: 'route', hotkeysOn: true, hotkeys: { skip: 'num1' } });
+  try {
+    assert.deepStrictEqual(t.splitter.hotkeys.bindings().list.filter(x => x.key === 'num1').map(x => x.action), ['split']);
+    let s = await t.api({ action: 'hotkeyCapture', on: true });
+    assert.strictEqual(s.hotkeys.capturing, true);
+    assert.strictEqual(t.splitter.hotkeys.bindings().active, false);
+    assert.strictEqual(t.splitter.hotkeys.press('start'), false, 'mientras captura no hacen nada');
+    s = await t.api({ action: 'hotkeyCapture', on: false });
+    assert.strictEqual(t.splitter.hotkeys.bindings().active, true);
+    t.splitter.hotkeys.setFailed(['pause', 'nada']);
+    s = await t.api({ action: 'settings', settings: {} });
+    assert.deepStrictEqual(s.hotkeys.failed, ['pause']);
+  } finally { t.done(); }
+});
+
+test('atajos: las mismas órdenes que los botones; pausa sigue; Partir repetido en <300 ms se ignora; Reiniciar dos veces', async () => {
+  const t = await setup({ mode: 'route', enabled: false });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    const press = a => t.splitter.hotkeys.press(a);
+    assert.strictEqual(press('start'), false, 'apagados no hacen nada');
+    assert.strictEqual(t.timer.phase, 'NotRunning');
+    await t.api({ action: 'settings', settings: { hotkeysOn: true } });
+    press('start');
+    assert.strictEqual(t.timer.phase, 'Running');
+    t.clock.t += 5000;
+    assert.strictEqual(press('split'), true);
+    t.clock.t += 200;
+    assert.strictEqual(press('split'), false, 'rebote de la tecla');
+    assert.deepStrictEqual(t.times(), [5]);
+    t.clock.t += 200;
+    assert.strictEqual(press('split'), false, 'tenerla pulsada tampoco: cuenta desde la última pulsación');
+    t.clock.t += 400;
+    assert.strictEqual(press('split'), true);
+    assert.deepStrictEqual(t.times(), [5, 5.8]);
+    press('undo');
+    assert.deepStrictEqual(t.times(), [5]);
+    press('skip');
+    assert.deepStrictEqual(t.times(), [5, null]);
+    press('pause');
+    assert.strictEqual(t.timer.phase, 'Paused');
+    press('pause');
+    assert.strictEqual(t.timer.phase, 'Running', 'la misma tecla sigue');
+    // Reiniciar: la primera pulsación solo lo prepara; otra tecla en medio lo cancela; pasado el tiempo, también.
+    assert.strictEqual(press('reset'), false);
+    assert.strictEqual(t.timer.phase, 'Running');
+    let s = await t.api({ action: 'settings', settings: {} });
+    assert.strictEqual(s.actions[0].key, 'act.resetArmed');
+    press('pause');
+    press('pause');
+    assert.strictEqual(press('reset'), false, 'otra tecla en medio cancela la primera pulsación');
+    t.clock.t += 1500;
+    assert.strictEqual(press('reset'), false, 'demasiado tarde: vuelve a prepararlo');
+    t.clock.t += 300;
+    assert.strictEqual(press('reset'), true);
+    assert.strictEqual(t.timer.phase, 'NotRunning');
+    assert.strictEqual(press('reset'), false, 'parado no hay nada que reiniciar');
+    s = await t.api({ action: 'settings', settings: {} });
+    assert.strictEqual(s.actions[0].key, 'act.resetManual');
   } finally { t.done(); }
 });
 

@@ -3,7 +3,7 @@
 // Solo si el usuario lo activa se abre además http://localhost para la fuente de navegador de OBS.
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, dialog, protocol, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, globalShortcut, protocol, screen, shell } = require('electron');
 const { BASE_DIR, APP_ROOT, IS_INSTALLED, IS_ADVANCED, APP_NAME } = require('../lib/runtime.js');
 const { readJson, writeFile, cacheControl, send } = require('../lib/http.js');
 const { resolvePaths } = require('../paths.js');
@@ -23,6 +23,8 @@ const VIEW_SIZE = { width: 900, height: 121 };
 const PANEL_SIZE = { width: 1280, height: 860 };
 // Vista de carrera: cuatro franjas con el alto de la ventana del tracker.
 const RACE_SIZE = { width: 900, height: 484 };
+// Cronómetro con sus segmentos (edición avanzada): la fuente de OBS del cronómetro, en vertical.
+const TIMER_SIZE = { width: 360, height: 460 };
 const DARK = '#1d1714';
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -39,8 +41,10 @@ const language = () => (tracker ? tracker.language() : resolve(readJson(path.joi
 // Las páginas no pueden salir del programa: los enlaces externos se abren en el navegador.
 function guard(win) {
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(ORIGIN) && new URL(url).pathname === '/overlay.html') openView();
-    else if (url.startsWith(ORIGIN) && new URL(url).pathname === '/race.html') openRace();
+    const u = url.startsWith(ORIGIN) ? new URL(url) : null;
+    if (u && u.pathname === '/overlay.html' && u.searchParams.get('part') === 'timer') { if (IS_ADVANCED) openTimer(); }
+    else if (u && u.pathname === '/overlay.html') openView();
+    else if (u && u.pathname === '/race.html') openRace();
     else if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -82,11 +86,26 @@ function savedBounds(id, size) {
     const a = d.workArea;
     return b.x < a.x + a.width && b.x + 40 > a.x && b.y < a.y + a.height && b.y + 20 > a.y;
   });
-  return visible ? b : { width: b.width, height: b.height, maximized: b.maximized };
+  const { pinned, ...bounds } = b;
+  return visible ? bounds : { width: b.width, height: b.height, maximized: b.maximized };
 }
 
+// Se mezcla con lo que ya hubiera de esa ventana (si está fijada encima, por ejemplo).
 function saveBounds(id, bounds) {
-  writeFile(WINDOWS_FILE, JSON.stringify({ ...readJson(WINDOWS_FILE, {}), [id]: bounds }, null, 2));
+  const all = readJson(WINDOWS_FILE, {}) || {};
+  writeFile(WINDOWS_FILE, JSON.stringify({ ...all, [id]: { ...(all[id] || {}), ...bounds } }, null, 2));
+}
+
+// Las ventanas de visualización se pueden fijar encima de las demás aplicaciones (del juego, por ejemplo) con el
+// clic derecho. Se recuerda para la próxima vez que se abran.
+function pinnable(win, id) {
+  if (((readJson(WINDOWS_FILE, {}) || {})[id] || {}).pinned) win.setAlwaysOnTop(true);
+  win.webContents.on('context-menu', () => {
+    Menu.buildFromTemplate([{
+      label: t(language(), 'window.pin'), type: 'checkbox', checked: win.isAlwaysOnTop(),
+      click: item => { win.setAlwaysOnTop(item.checked); saveBounds(id, { pinned: item.checked }); },
+    }]).popup({ window: win });
+  });
 }
 
 // El tamaño de la vista es una opción del panel (ancho y alto); windows.json solo guarda dónde estaba la ventana.
@@ -115,6 +134,7 @@ function openView() {
     }, 300);
   });
   view.on('closed', () => { view = null; viewProfile = null; clearTimeout(resizing); });
+  pinnable(view, 'view');
   loadViewProfile();
 }
 
@@ -125,16 +145,35 @@ function openRace() {
   race = createWindow({ ...savedBounds('race', RACE_SIZE), minWidth: 200, minHeight: 120 }, `${APP_NAME} · ${t(language(), 'race.title')}`);
   race.on('close', () => saveBounds('race', race.getBounds()));
   race.on('closed', () => { race = null; });
+  pinnable(race, 'race');
   race.loadURL(`${ORIGIN}/race.html`);
 }
 
-// La ventana del tracker usa el perfil elegido en el panel; si se cambia con la ventana abierta, se recarga con él.
+// Cronómetro con los segmentos (edición avanzada), con el tema del mismo perfil que la ventana del tracker.
+let timerWin = null;
+function openTimer() {
+  if (timerWin) { if (timerWin.isMinimized()) timerWin.restore(); timerWin.focus(); return; }
+  timerWin = createWindow({ ...savedBounds('timer', TIMER_SIZE), minWidth: 160, minHeight: 80 }, `${APP_NAME} · ${t(language(), 'window.timer')}`);
+  timerWin.on('close', () => saveBounds('timer', timerWin.getBounds()));
+  timerWin.on('closed', () => { timerWin = null; timerProfile = null; });
+  pinnable(timerWin, 'timer');
+  loadViewProfile();
+}
+
+// Las ventanas del tracker y del cronómetro usan el perfil elegido en el panel; si se cambia con ellas abiertas, se
+// recargan con él.
 let viewProfile = null;
+let timerProfile = null;
 function loadViewProfile() {
   const profile = tracker.config().windowProfile;
-  if (!view || profile === viewProfile) return;
-  viewProfile = profile;
-  view.loadURL(`${ORIGIN}/overlay.html?profile=${encodeURIComponent(profile)}`);
+  if (view && profile !== viewProfile) {
+    viewProfile = profile;
+    view.loadURL(`${ORIGIN}/overlay.html?profile=${encodeURIComponent(profile)}`);
+  }
+  if (timerWin && profile !== timerProfile) {
+    timerProfile = profile;
+    timerWin.loadURL(`${ORIGIN}/overlay.html?part=timer&profile=${encodeURIComponent(profile)}`);
+  }
 }
 
 // Un ancho o un alto escritos en el panel se aplican a la ventana abierta.
@@ -185,6 +224,28 @@ async function serve(request) {
     query: url.searchParams,
   });
   return new Response(r.body, { status: r.status, headers: { 'Content-Type': r.type, 'Cache-Control': cacheControl(r.cache) } });
+}
+
+// ---------- Atajos de teclado del cronómetro (edición avanzada) ----------
+// Globales: funcionan con el juego en primer plano. Se registran de nuevo cuando el splitter avisa de un cambio
+// (ajustes o captura de una tecla en el panel); las que otro programa ya tiene quedan como fallidas y el panel lo dice.
+let splitter = null;
+let hotkeySig = null;
+function syncHotkeys() {
+  if (!splitter) return;
+  const b = splitter.hotkeys.bindings();
+  const list = b.active ? b.list : [];
+  const sig = JSON.stringify(list);
+  if (sig === hotkeySig) return;
+  hotkeySig = sig;
+  globalShortcut.unregisterAll();
+  const failed = [];
+  for (const { action, key } of list) {
+    let ok = false;
+    try { ok = globalShortcut.register(key, () => splitter.hotkeys.press(action)); } catch { /* acelerador no válido */ }
+    if (!ok) failed.push(action);
+  }
+  splitter.hotkeys.setFailed(failed);
 }
 
 // ---------- Actualizaciones (solo la versión instalada) ----------
@@ -281,7 +342,7 @@ function start() {
   tracker = createTracker({ ...paths, dataDir: DATA_DIR }, {
     desktop: true,
     edition: IS_ADVANCED ? 'avanzada' : null,
-    extensions: IS_ADVANCED ? [require('../lib/splitter.js').createSplitter] : [],
+    extensions: IS_ADVANCED ? [ctx => (splitter = require('../lib/splitter.js').createSplitter({ ...ctx, onHotkeys: syncHotkeys }))] : [],
     // La del .exe (package.json de build/build-exe.js); desde el código no hay versión.
     version: app.isPackaged ? app.getVersion() : null,
     update: { status: updateStatus, action: updateAction },
@@ -294,6 +355,7 @@ function start() {
     return new Response(JSON.stringify({ error: String(e.message || e) }), { status: 500, headers: { 'Content-Type': 'application/json' } });
   }));
   syncObs(tracker.config());
+  syncHotkeys();
   Menu.setApplicationMenu(null);
   openPanel();
 }
@@ -304,6 +366,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => { if (tracker) openPanel(); });
   app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.whenReady().then(start).catch(e => {
     console.error(e);
     dialog.showErrorBox('MultiTracker', String(e.stack || e));

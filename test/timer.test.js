@@ -101,6 +101,24 @@ test('saltar un segmento: no tiene tiempo y el siguiente no cuenta como gold', (
   } finally { s.done(); }
 });
 
+test('el segmento tras uno saltado dura desde el último split con tiempo (también el último, al terminar)', () => {
+  const s = setup();
+  try {
+    const timer = s.make();
+    timer.setRoute('r', NAMES);
+    timer.start();
+    s.clock.t += 10000;
+    timer.split();
+    timer.skip();
+    s.clock.t += 25000;
+    timer.split();
+    const v = timer.view();
+    assert.strictEqual(v.phase, 'Ended');
+    assert.deepStrictEqual(v.rows.map(r => r.segment), [10, null, 25]);
+    assert.strictEqual(v.rows[2].gold, false, 'sigue sin ser gold: no se sabe cuánto duró cada uno');
+  } finally { s.done(); }
+});
+
 test('si la app se cierra con el tiempo en marcha, vuelve en pausa con el tiempo guardado', () => {
   const s = setup();
   try {

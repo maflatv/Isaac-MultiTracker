@@ -100,6 +100,108 @@ function renderTimer() {
   $('timerLink').textContent = timerLink;
 }
 
+// ---------- Atajos de teclado ----------
+// KeyboardEvent.code → tecla de un acelerador de Electron (la misma forma que valida lib/splitter.js).
+const NUMPAD_KEYS = { NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec' };
+const OTHER_KEYS = { Space: 'Space', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete' };
+function accelerator(e) {
+  const c = e.code;
+  let key = null;
+  if (/^Numpad\d$/.test(c)) key = 'num' + c.slice(6);
+  else if (NUMPAD_KEYS[c]) key = NUMPAD_KEYS[c];
+  else if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
+  else if (/^Digit\d$/.test(c)) key = c.slice(5);
+  else if (/^F(?:[1-9]|1\d|2[0-4])$/.test(c)) key = c;
+  else if (/^Arrow(Up|Down|Left|Right)$/.test(c)) key = c.slice(5);
+  else if (OTHER_KEYS[c]) key = OTHER_KEYS[c];
+  if (!key) return null;
+  const mods = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Super');
+  return [...mods, key].join('+');
+}
+const NUM_NAMES = { numadd: '+', numsub: '−', nummult: '*', numdiv: '/', numdec: '.' };
+const keyName = acc => acc.split('+').map(k => (/^num\d$/.test(k) ? 'Num ' + k.slice(3) : NUM_NAMES[k] ? 'Num ' + NUM_NAMES[k] : k)).join(' + ');
+// Letras, números y espacio sin modificador: el atajo se los quita a los demás programas (no se podrán escribir).
+const bareKey = acc => /^([A-Z0-9]|Space)$/.test(acc);
+
+let capturing = null;
+let captureTimeout = null;
+let lastKeys = '';
+function renderHotkeys() {
+  const h = status.hotkeys, st = status.settings;
+  $('keysUnavailable').hidden = h.available;
+  const key = JSON.stringify([st.hotkeys, st.hotkeysOn, h.failed, h.available, capturing, lang]);
+  if (key === lastKeys) return;
+  lastKeys = key;
+  const ul = $('hotkeys');
+  ul.textContent = '';
+  ul.classList.toggle('off', !st.hotkeysOn);
+  for (const action of h.actions) {
+    const acc = st.hotkeys[action] || '';
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = tr('keys.' + action);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'key' + (capturing === action ? ' capturing' : '');
+    b.textContent = capturing === action ? tr('keys.press') : acc ? keyName(acc) : tr('keys.none');
+    b.title = tr('keys.change');
+    b.disabled = !h.available;
+    b.addEventListener('click', () => (capturing === action ? endCapture() : startCapture(action)));
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'clear';
+    clear.textContent = '×';
+    clear.title = tr('keys.clear');
+    clear.setAttribute('aria-label', tr('keys.clear'));
+    clear.disabled = !acc || !h.available;
+    clear.addEventListener('click', () => saveHotkey(action, ''));
+    li.append(label, b, clear);
+    const warn = (text, soft) => { const p = document.createElement('p'); p.className = 'warn' + (soft ? ' soft' : ''); p.textContent = text; li.append(p); };
+    const other = acc && h.actions.find(a => a !== action && (st.hotkeys[a] || '').toLowerCase() === acc.toLowerCase());
+    if (other) warn(tr('keys.conflict', { action: tr('keys.' + other) }));
+    else if (st.hotkeysOn && h.failed.includes(action)) warn(tr('keys.failed'));
+    else if (acc && bareKey(acc)) warn(tr('keys.bare'), true);
+    ul.append(li);
+  }
+}
+
+async function saveHotkey(action, acc) {
+  try { status = await post({ action: 'settings', settings: { hotkeys: { [action]: acc } } }); render(); } catch { /* se verá en el siguiente refresco */ }
+}
+
+// Mientras se captura, el servidor suelta los atajos: si no, la tecla ya asignada no llegaría a la página.
+function startCapture(action) {
+  capturing = action;
+  clearTimeout(captureTimeout);
+  captureTimeout = setTimeout(endCapture, 10000);
+  renderHotkeys();
+  post({ action: 'hotkeyCapture', on: true }).catch(() => {});
+}
+// acc: la tecla elegida, que se guarda antes de volver a registrar los atajos.
+async function endCapture(acc) {
+  if (!capturing) return;
+  const action = capturing;
+  capturing = null;
+  clearTimeout(captureTimeout);
+  renderHotkeys();
+  if (acc) await saveHotkey(action, acc);
+  try { status = await post({ action: 'hotkeyCapture', on: false }); render(); } catch { /* se verá en el siguiente refresco */ }
+}
+document.addEventListener('keydown', e => {
+  if (!capturing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') { endCapture(); return; }
+  // Un modificador solo (o una tecla que no vale): se sigue esperando.
+  const acc = accelerator(e);
+  if (acc) endCapture(acc);
+}, true);
+window.addEventListener('blur', () => { endCapture(); });
+
 function renderSession() {
   const s = status.session, save = status.save;
   $('sessionTime').textContent = s.finished ? tr('session.finished', { time: fmt(s.base) }) : s.base > 0 ? tr('session.time', { time: fmt(s.base) }) : tr('session.none');
@@ -171,6 +273,7 @@ function renderActions() {
 function render() {
   renderSettings();
   renderTimer();
+  renderHotkeys();
   renderSession();
   renderRoute();
   renderSegments();
@@ -206,6 +309,9 @@ for (const b of $('timerButtons').querySelectorAll('button')) {
     try { status = await post({ action: 'timer', op }); render(); } catch { /* se verá en el siguiente refresco */ }
   });
 }
+$('keysDefault').addEventListener('click', async () => {
+  try { status = await post({ action: 'settings', settings: { hotkeys: status.hotkeys.defaults } }); render(); } catch { /* se verá en el siguiente refresco */ }
+});
 $('timerCopy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(timerLink);
   $('timerCopy').textContent = tr('timer.copied');
@@ -396,6 +502,13 @@ async function refresh() {
   const base = (s.obs && s.obs.url) || new URL('overlay.html', location.href).href;
   const prof = s.config && s.config.obsProfile;
   timerLink = base + '?part=timer' + (prof && prof !== 'main' ? '&profile=' + encodeURIComponent(prof) : '');
+  // Ventana propia con el cronómetro y sus segmentos (solo en la aplicación de escritorio, que la abre con el perfil
+  // de la ventana del tracker y la deja fijar encima de las demás con el clic derecho).
+  if (s.desktop) {
+    $('timerWindowRow').hidden = false;
+    $('timerWindow').title = tr('timer.openWindowHint');
+    $('timerWindow').addEventListener('click', () => window.open(new URL('overlay.html?part=timer', location.href).href, 'isaac-timer', 'popup,width=360,height=460'));
+  }
   document.documentElement.lang = lang;
   applyTexts();
   status = await fetch('api/livesplit').then(r => r.json());
