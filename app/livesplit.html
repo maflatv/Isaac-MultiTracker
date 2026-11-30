@@ -26,6 +26,12 @@
         <button type="button" data-op="pause" id="timerPause" data-i18n="timer.pause"></button>
         <button type="button" data-op="reset" data-i18n="timer.reset"></button>
       </div>
+      <details id="timeEdit" class="time-edit" hidden>
+        <summary data-i18n="times.title"></summary>
+        <p class="note" data-i18n="times.note"></p>
+        <ol id="timeEditList" class="time-edit-list"></ol>
+        <p class="note" id="timeEditMsg"></p>
+      </details>
       <div class="fields spaced">
         <label><span data-i18n="timer.rows"></span> <input type="number" data-setting="rows" min="3" max="30"></label>
         <label><span data-i18n="timer.textSize"></span> <input type="number" data-setting="textSize" min="50" max="250" step="5"> %</label>

@@ -94,10 +94,68 @@ function renderTimer() {
   if (t.problem) text += ' ' + tr(t.problem);
   $('timerStatus').textContent = text;
   const running = t.phase === 'Running', paused = t.phase === 'Paused', idle = t.phase === 'NotRunning';
-  const can = { start: idle, split: running, skip: running, undo: !idle && t.index > 0, pause: running || paused, reset: !idle };
+  const can = { start: idle, split: running, skip: running || paused, undo: !idle && t.index > 0, pause: running || paused, reset: !idle };
   for (const b of $('timerButtons').querySelectorAll('button')) b.disabled = !can[b.dataset.op];
   $('timerPause').textContent = tr(paused ? 'timer.resume' : 'timer.pause');
   $('timerLink').textContent = timerLink;
+  renderTimeEdit();
+}
+
+// ---------- Tiempos a mano ----------
+// Una fila por split hecho y otra para el reloj. La lista solo se rehace cuando cambian los splits y nadie está
+// escribiendo; el reloj se actualiza mientras su casilla no tenga el foco.
+const fmtTenths = s => (s === null || s === undefined ? '' : fmt(s) + '.' + Math.floor((s * 10 + 1e-6) % 10));
+let timeEditSig = '';
+function renderTimeEdit() {
+  const t = status.timer, box = $('timeEdit'), list = $('timeEditList');
+  const active = t.phase !== 'NotRunning';
+  box.hidden = !active;
+  if (!active) { timeEditSig = ''; return; }
+  const editing = list.contains(document.activeElement);
+  const sig = JSON.stringify([t.phase, t.splits, lang]);
+  if (sig !== timeEditSig && !editing) {
+    timeEditSig = sig;
+    list.textContent = '';
+    const rows = t.splits.map((s, i) => ({ i, name: s.name, value: fmtTenths(s.time), skipped: s.skipped }));
+    if (t.phase !== 'Ended') rows.push({ i: t.splits.length, name: tr('times.clock'), value: fmtTenths(t.time), clock: true });
+    for (const r of rows) {
+      const li = document.createElement('li');
+      if (r.clock) li.className = 'clock';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = r.name + (r.skipped ? ' · ' + tr('times.skipped') : '');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = r.value;
+      input.placeholder = r.clock ? '0:00:00.0' : '—';
+      input.dataset.index = r.i;
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.textContent = tr('times.save');
+      const send = () => saveTime(r.i, input.value.trim());
+      save.addEventListener('click', send);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+      li.append(name, input, save);
+      list.append(li);
+    }
+  }
+  const clock = list.querySelector('li.clock input');
+  if (clock && document.activeElement !== clock) clock.value = fmtTenths(t.time);
+}
+
+async function saveTime(index, text) {
+  const msg = $('timeEditMsg');
+  msg.classList.remove('error');
+  try {
+    status = await post({ action: 'editTime', index, time: text === '' ? null : text });
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    timeEditSig = '';
+    msg.textContent = tr('times.saved');
+    render();
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.classList.add('error');
+  }
 }
 
 // ---------- Atajos de teclado ----------

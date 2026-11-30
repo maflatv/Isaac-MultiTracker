@@ -77,6 +77,35 @@ test('mi ruta: empieza con la primera partida y hace cada split al conseguirlo',
   } finally { t.done(); }
 });
 
+test('un guardado leído a medio escribir (sin logros un momento) no borra la run de Dead God', async () => {
+  const t = await setup({ mode: 'route' });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    const ach = {};
+    for (let i = 1; i <= 20; i++) ach[i] = 1;
+    t.writeSave({ achievements: ach });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    t.clock.t += 60000;
+    t.tick();
+    // El juego guarda al morir: una lectura sale vacía y la siguiente ya está bien.
+    t.writeSave({});
+    t.clock.t += 500;
+    t.tick();
+    assert.strictEqual(t.timer.phase, 'Running', 'una lectura vacía no reinicia');
+    t.writeSave({ achievements: ach });
+    t.clock.t += 500;
+    t.tick();
+    assert.strictEqual(t.timer.phase, 'Running');
+    assert.ok(t.timer.time() >= 61, 'el tiempo sigue');
+    // Un archivo vaciado de verdad sí reinicia, cuando la bajada dura.
+    t.writeSave({});
+    t.tick();
+    t.clock.t += 16000;
+    t.tick();
+    assert.strictEqual(t.timer.phase, 'NotRunning', 'un archivo vaciado de verdad reinicia');
+  } finally { t.done(); }
+});
+
 test('una partida de otra ranura no empieza la run del guardado elegido', async () => {
   const t = await setup({ mode: 'route' });
   try {
@@ -280,7 +309,19 @@ test('atajos: las mismas órdenes que los botones; pausa sigue; Partir repetido 
     press('undo');
     assert.deepStrictEqual(t.times(), [5]);
     press('skip');
-    assert.deepStrictEqual(t.times(), [5, null]);
+    assert.deepStrictEqual(t.times(), [5, 5.8], 'saltar a mano guarda el tiempo dedicado al segmento');
+    press('undo');
+    press('pause');
+    assert.strictEqual(t.timer.phase, 'Paused');
+    t.clock.t += 3000;
+    assert.strictEqual(press('skip'), true, 'también se salta en pausa');
+    assert.deepStrictEqual(t.times(), [5, 5.8], 'en pausa el tiempo no corre');
+    assert.strictEqual(t.timer.phase, 'Paused');
+    const view = await t.get('/api/timer');
+    assert.strictEqual(view.rows[1].skipped, true);
+    assert.strictEqual(view.rows[1].gold, false, 'un salto no es gold');
+    press('undo');
+    press('pause');
     press('pause');
     assert.strictEqual(t.timer.phase, 'Paused');
     press('pause');
@@ -489,5 +530,37 @@ test('importar hace copia de seguridad y se puede deshacer', async () => {
     assert.strictEqual(t.timer.phase, 'Paused');
     assert.strictEqual(t.timer.splits.length, 1);
     assert.strictEqual((await t.get('/api/timer')).pb, null);
+  } finally { t.done(); }
+});
+
+test('tiempos a mano: un split hecho, uno saltado y el reloj; fuera de orden o mal escrito no vale', async () => {
+  const t = await setup({ mode: 'route' });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    t.clock.t += 100000;
+    await t.api({ action: 'timer', op: 'skip' });
+    assert.deepStrictEqual(t.times(), [100]);
+    t.clock.t += 50000;
+    // El salto se corrige a mano con texto H:MM:SS.d.
+    let s = await t.api({ action: 'editTime', index: 0, time: '0:01:20.5' });
+    assert.deepStrictEqual(t.times(), [80.5]);
+    assert.strictEqual(s.timer.splits[0].skipped, false, 'con tiempo puesto a mano ya no cuenta como saltado');
+    const view = await t.get('/api/timer');
+    assert.strictEqual(view.rows[0].segment, 80.5);
+    // Más allá del reloj o mal escrito: error y no cambia.
+    const bad = await t.splitter.respond({ method: 'POST', pathname: '/api/livesplit', readJsonBody: async () => ({ action: 'editTime', index: 0, time: '9:00:00' }) });
+    assert.strictEqual(JSON.parse(bad.body).error, 'err.editRange');
+    const bad2 = await t.splitter.respond({ method: 'POST', pathname: '/api/livesplit', readJsonBody: async () => ({ action: 'editTime', index: 0, time: 'ocho' }) });
+    assert.strictEqual(JSON.parse(bad2.body).error, 'err.editTime');
+    assert.deepStrictEqual(t.times(), [80.5]);
+    // El reloj: no puede quedar antes del último split.
+    s = await t.api({ action: 'editTime', index: 1, time: '2:00' });
+    assert.ok(Math.abs(t.timer.time() - 120) < 0.01, 'el reloj sigue desde el tiempo puesto');
+    const bad3 = await t.splitter.respond({ method: 'POST', pathname: '/api/livesplit', readJsonBody: async () => ({ action: 'editTime', index: 1, time: '1:00' }) });
+    assert.strictEqual(JSON.parse(bad3.body).error, 'err.editRange');
+    // Vacío deja el split sin tiempo.
+    await t.api({ action: 'editTime', index: 0, time: null });
+    assert.deepStrictEqual(t.times(), [null]);
   } finally { t.done(); }
 });

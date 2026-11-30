@@ -36,3 +36,10 @@
 #achSearch { width: 260px; }
 .ls-add input[type=number] { width: 80px; }
 .ls-editor-actions { justify-content: flex-end; margin-top: 12px; }
+.time-edit { margin: 8px 0 4px; }
+.time-edit summary { cursor: pointer; }
+.time-edit-list { margin: 6px 0 0; padding-left: 26px; display: grid; gap: 3px; max-height: 320px; overflow-y: auto; }
+.time-edit-list li { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; align-items: center; }
+.time-edit-list li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time-edit-list li.clock { list-style: none; margin-top: 4px; font-weight: 600; }
+.time-edit-list input { width: 100%; font-variant-numeric: tabular-nums; }
