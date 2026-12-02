@@ -8,6 +8,10 @@
   const PAST_ROWS = 2;
   // ?rows=N en la dirección: filas de esta fuente (p. ej. una vertical más baja); sin él, las del perfil.
   const URL_ROWS = Math.max(0, Math.min(40, parseInt(new URLSearchParams(location.search).get('rows'), 10) || 0));
+  // ?pb=0: sin la columna de tiempos antiguos (para Live Studio, que no admite CSS propio).
+  const NO_PB = new URLSearchParams(location.search).get('pb') === '0';
+  // ?font=Nombre: letra propia del cronómetro (sin tocar la del perfil, que usan el tracker y los logros).
+  const FONT = (new URLSearchParams(location.search).get('font') || '').replace(/["\;{}]/g, '').slice(0, 60);
   let data = null, got = 0, host = null, rowsKey = '', lastDraw = 0;
   let clockEl = null, segEl = null, rowEls = [], footEl = null;
 
@@ -37,6 +41,14 @@
   // Etiqueta del tiempo del segmento, en el idioma de la vista (overlay.js lo pone en <html lang>).
   const segLabel = () => (document.documentElement.lang === 'es' ? 'Segmento' : document.documentElement.lang === 'pt' ? 'Segmento' : 'Segment');
 
+  // Marca de vista desplazada (¿se ha movido la lista con la rueda o los atajos?).
+  const scrollLabel = up => {
+    const l = document.documentElement.lang;
+    if (l === 'es') return up ? '▲ Viendo splits anteriores' : '▼ Viendo splits siguientes';
+    if (l === 'pt') return up ? '▲ Vendo splits anteriores' : '▼ Vendo splits seguintes';
+    return up ? '▲ Viewing earlier splits' : '▼ Viewing later splits';
+  };
+
   const now = () => (data ? data.time + (data.running ? (performance.now() - got) / 1000 : 0) : 0);
 
   // Qué segmentos se ven: los últimos hechos, el actual y los siguientes, con el último siempre al final.
@@ -52,18 +64,76 @@
     return list.filter(i => i >= 0);
   }
 
-  function build() {
+  // Ajuste al tamaño de la fuente (OBS, TikTok LIVE Studio): se aprovecha todo el alto con tantos splits como quepan
+  // y, si un nombre no cabe en ancho, se reduce la letra (hasta MIN_FIT) para verlo entero.
+  const MIN_FIT = 0.25;
+  let fit = 1;
+
+  function layout() {
+    const d = data, n = d.rows.length;
+    fit = 1;
+    // Sin límite fijo: arranca con las filas del perfil y se ajusta a lo que quepa.
+    let limit = Math.max(3, URL_ROWS || d.visible || 10), box = null;
+    for (let iter = 0; iter < 8; iter++) {
+      box = render(Math.min(limit, n));
+      const bar = box.closest('#bar');
+      const cs = bar ? getComputedStyle(bar) : null;
+      const availH = window.innerHeight - (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 0) - 1;
+      // El tamaño se pone en línea con !important para que gane al CSS propio de la fuente (p. ej. la vertical).
+      box.style.setProperty('--tv-fit', 1);
+      const base = parseFloat(getComputedStyle(box).fontSize);
+      const apply = () => { box.style.setProperty('--tv-fit', fit); if (fit < 1) box.style.setProperty('font-size', base * fit + 'px', 'important'); };
+      apply();
+      // Ancho: nombres cortados → letra menor.
+      const names = [...box.querySelectorAll('.tv-name')];
+      for (const nm of names) nm.style.textOverflow = 'clip';
+      for (let k = 0; k < 6; k++) {
+        let cut = 0;
+        // Ancho real del texto (con decimales): scrollWidth redondea y un desborde de media décima aún pinta «…».
+        for (const nm of names) {
+          const r = document.createRange();
+          r.selectNodeContents(nm);
+          cut = Math.max(cut, nm.scrollWidth - nm.clientWidth, r.getBoundingClientRect().width - nm.getBoundingClientRect().width + 0.5);
+        }
+        if (cut <= 0 || fit <= MIN_FIT) break;
+        fit = Math.max(MIN_FIT, fit * box.clientWidth / (box.clientWidth + cut) * 0.99);
+        apply();
+      }
+      for (const nm of names) nm.style.textOverflow = '';
+      // Alto: cuántas filas caben con este tamaño.
+      const list = box.querySelector('.tv-rows'), shown = box.querySelectorAll('.tv-row').length;
+      if (!list || !shown) break;
+      const rowH = list.offsetHeight / shown, fixed = box.offsetHeight - list.offsetHeight;
+      let fitN = Math.max(1, Math.floor((availH - fixed) / rowH));
+      if (fitN >= n) fitN = n;
+      if (fitN === Math.min(limit, n) && box.offsetHeight <= availH) break;
+      if (fitN === limit && box.offsetHeight > availH) fitN = limit - 1;
+      limit = Math.max(1, fitN);
+    }
+    // Sin filas que quitar y aún sin caber: la letra baja lo que haga falta.
+    if (box && box.offsetHeight > window.innerHeight && fit > MIN_FIT) {
+      const base = parseFloat(getComputedStyle(box).fontSize) / fit;
+      fit = Math.max(MIN_FIT, fit * window.innerHeight / box.offsetHeight * 0.98);
+      box.style.setProperty('--tv-fit', fit); box.style.setProperty('font-size', base * fit + 'px', 'important');
+    }
+  }
+
+  // Dibuja la vista con como mucho «limit» segmentos y la devuelve.
+  function render(limit) {
     const d = data;
     const box = el('div', 'tv');
+    if (FONT) box.style.fontFamily = `"${FONT}", system-ui, sans-serif`;
     // Tamaños del panel del cronómetro, en % sobre la letra del tema.
     box.style.setProperty('--tv-text', (d.textSize || 100) / 100);
     box.style.setProperty('--tv-clock', (d.clockSize || 100) / 100);
     if (d.title) box.append(el('div', 'tv-title', d.title));
     // Con tiempos antiguos (PB), van en su columna, a la izquierda y separados del tiempo de este intento.
-    const hasPb = d.rows.some(r => r.pb !== null);
+    const hasPb = !NO_PB && d.rows.some(r => r.pb !== null);
+    const scroll = d.scroll || 0;
+    if (scroll) box.append(el('div', 'tv-scroll', scrollLabel(scroll < 0)));
     const list = el('ol', 'tv-rows' + (hasPb ? ' with-pb' : ''));
     rowEls = [];
-    for (const i of visible(d.rows, d.index, URL_ROWS || d.visible || 10)) {
+    for (const i of visible(d.rows, d.index + (d.scroll || 0), limit)) {
       const r = d.rows[i];
       const li = el('li', 'tv-row');
       if (i < d.index) li.classList.add(r.skipped ? 'skipped' : 'done');
@@ -91,7 +161,21 @@
     if (d.showSob && d.sumOfBest !== null) footEl.append(el('span', '', 'SoB ' + fmtTime(d.sumOfBest)));
     if (footEl.childNodes.length) box.append(footEl);
     host.replaceChildren(box);
+    tick();
+    return box;
   }
+  const build = layout;
+  // La letra elegida (p. ej. Consolas) puede cargar después del primer dibujo: se reajusta cuando esté lista.
+  const refit = () => { if (data && host) build(); };
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+  window.addEventListener('load', () => setTimeout(refit, 500));
+
+  // Al cambiar el tamaño de la fuente (OBS, TikTok LIVE Studio) se vuelve a calcular desde cero.
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (data && host) build(); }, 150);
+  });
 
   // El reloj y la diferencia del segmento actual cambian a cada momento; el resto, solo con datos nuevos.
   function tick() {
@@ -137,7 +221,7 @@
         data = await r.json();
         got = performance.now();
         // Se redibuja la lista solo si cambia algo más que el reloj.
-        const key = JSON.stringify([data.rows, data.index, data.phase, data.title, data.visible, data.pb, data.sumOfBest, data.showPb, data.showSob, data.showSegment, data.textSize, data.clockSize]);
+        const key = JSON.stringify([data.rows, data.index, data.phase, data.title, data.visible, data.pb, data.sumOfBest, data.showPb, data.showSob, data.showSegment, data.scroll, data.textSize, data.clockSize]);
         if (key !== rowsKey && host) { rowsKey = key; build(); }
         tick();
       }

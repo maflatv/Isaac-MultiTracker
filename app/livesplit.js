@@ -349,6 +349,13 @@ for (const e of document.querySelectorAll('[data-setting]')) {
   });
 }
 
+// Mando a distancia de la vista: ▲▼ (y la rueda sobre los botones) desplazan los splits que enseñan OBS y Live Studio.
+async function scrollTimer(d) {
+  await fetch('api/livesplit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d === 0 ? { action: 'timerScroll', to: 0 } : { action: 'timerScroll', delta: d }) }).catch(() => {});
+}
+for (const b of $('scrollButtons').querySelectorAll('button')) b.addEventListener('click', () => scrollTimer(Number(b.dataset.scroll)));
+$('scrollButtons').addEventListener('wheel', e => { e.preventDefault(); if (e.deltaY) scrollTimer(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+
 // Botones del cronómetro. Reiniciar pide confirmación (se pierde el intento).
 for (const b of $('timerButtons').querySelectorAll('button')) {
   b.addEventListener('click', async () => {

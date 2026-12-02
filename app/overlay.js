@@ -310,6 +310,23 @@ function paginateSide(padding) {
   if (page.length) sidePages.push(page);
   sidePage = sidePages.length ? sidePage % sidePages.length : 0;
   showSidePage();
+  fitAchievements(side, who, Math.max(1, ...sidePages.map(p => p.reduce((n, u) => n + u.offsetHeight + 4, 0))), padding);
+}
+
+// Fuente de logros: el contenido a su tamaño natural deja hueco a la derecha y se lee pequeño. Se amplía (sin pasar de
+// 3x) lo que quepa en el ancho y en el alto de la fuente, usando la página más alta para que al rotar no salte.
+function fitAchievements(side, who, pageHeight, padding) {
+  if (PART !== 'achievements') return;
+  side.style.transform = '';
+  const boxW = window.innerWidth - padding * 2, boxH = window.innerHeight - padding * 2;
+  const score = () => {
+    const pages = side.querySelector('.pages');
+    const w = side.offsetWidth, h = (who ? who.offsetHeight + 4 : 0) + (sidePages.length > 1 ? pageHeight : pages.offsetHeight);
+    return { w, k: w && h ? Math.min(3, boxW / w, boxH / h) : 0 };
+  };
+  const best = score();
+  side.style.transformOrigin = 'left center';
+  if (best.k > 1.02) side.style.transform = 'scale(' + best.k.toFixed(3) + ')';
 }
 
 // Un bloque de etiquetas más alto que el espacio se reparte en varios, que ya caben en una página.

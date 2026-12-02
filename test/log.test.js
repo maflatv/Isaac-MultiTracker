@@ -422,3 +422,18 @@ test('enter: se entra en la partida con la primera sala tras la seed, no antes',
   write(L.room('Start Room'), L.room('Other', '1.3'));
   assert.deepStrictEqual(events, ['start', 'enter'], 'solo una vez por partida');
 });
+
+test('Greed: «(mode 1)» tras Level::Init marca el piso y la etiqueta sigue los 7 pisos de Greed', t => {
+  const { log, write } = setup(t);
+  const { floorLabel } = require('../lib/gamedata.js');
+  const cfg = (n, name, mode) => `[INFO] - [RoomConfig] load stage ${n}: ${name} (mode ${mode})`;
+  write(L.seed(), L.player(0), L.level(1, 2), cfg(3, 'Burning Basement', 1), L.room('Start Room'));
+  write(L.stage(100), L.level(3), cfg(7, 'Depths', 1), L.room('Start Room'));
+  write(L.stage(200), L.level(3), L.level(4), cfg(10, 'Womb', 1), L.room('Start Room'));
+  assert.deepStrictEqual(log.run.floors.map(f => !!f.greed), [true, true, true]);
+  assert.deepStrictEqual(log.run.floors.map(floorLabel), ['B', 'D', 'W']);
+  // Partida normal: mode 0, etiquetas de siempre.
+  write(L.seed('WXYZ ABCD'), L.player(0), L.level(2), cfg(4, 'Caves', 0), L.room('Start Room'));
+  assert.strictEqual(log.run.floors[0].greed, undefined);
+  assert.strictEqual(floorLabel(log.run.floors[0]), 'B2');
+});

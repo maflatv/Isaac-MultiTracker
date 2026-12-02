@@ -217,6 +217,13 @@ test('por piso y por capítulo: un split por piso, el último al ganar; otra par
     assert.strictEqual(t.timer.index(), 0, 'mismo capítulo');
     floor2(3);
     assert.strictEqual(t.timer.index(), 1);
+    // Greed: cada piso es su propio capítulo, aunque sus números 1-2 serían «el mismo» en una partida normal.
+    const run3 = { slot: 3, floors: [] };
+    t.ev('start', { mode: 'New', slot: 3, seed: 'G', run: run3 });
+    const floor3 = stage => { run3.floors.push({ stage, type: 0, greed: true }); t.ev('floor', { run: run3, floor: run3.floors[run3.floors.length - 1] }); };
+    floor3(1); floor3(2); floor3(3);
+    assert.strictEqual(t.timer.index(), 2, 'en Greed cada piso corta');
+    t.ev('start', { mode: 'New', slot: 3, seed: 'Y2', run: { slot: 3, floors: [] } });
     t.ev('win', { run: run2, cutscene: 17 });
     assert.strictEqual(t.timer.phase, 'Ended');
     // Otra partida: reinicia y vuelve a empezar.
@@ -249,7 +256,7 @@ test('atajos: apagados por defecto, en el teclado numérico, y se guardan con lo
   try {
     let s = await t.api({ action: 'settings', settings: {} });
     assert.strictEqual(s.settings.hotkeysOn, false);
-    assert.deepStrictEqual(s.settings.hotkeys, { start: 'num0', split: 'num1', skip: 'num2', undo: 'num8', pause: 'num5', reset: 'num3' });
+    assert.deepStrictEqual(s.settings.hotkeys, { start: 'num0', split: 'num1', skip: 'num2', undo: 'num8', pause: 'num5', reset: 'num3', scrollUp: 'num7', scrollDown: 'num9' });
     assert.strictEqual(s.hotkeys.available, true);
     assert.strictEqual(t.splitter.hotkeys.bindings().active, false);
     const before = t.hotkeySyncs.n;
@@ -266,7 +273,7 @@ test('atajos: apagados por defecto, en el teclado numérico, y se guardan con lo
     assert.strictEqual(stored.settings.hotkeys.split, 'Ctrl+Shift+F5');
     const b = t.splitter.hotkeys.bindings();
     assert.strictEqual(b.active, true);
-    assert.deepStrictEqual(b.list.map(x => x.action), ['start', 'split', 'undo', 'pause', 'reset'], 'sin las acciones sin tecla');
+    assert.deepStrictEqual(b.list.map(x => x.action), ['start', 'split', 'undo', 'pause', 'reset', 'scrollUp', 'scrollDown'], 'sin las acciones sin tecla');
   } finally { t.done(); }
 });
 
@@ -562,5 +569,28 @@ test('tiempos a mano: un split hecho, uno saltado y el reloj; fuera de orden o m
     // Vacío deja el split sin tiempo.
     await t.api({ action: 'editTime', index: 0, time: null });
     assert.deepStrictEqual(t.times(), [null]);
+  } finally { t.done(); }
+});
+
+test('desplazar la vista: se mueve, no pasa de los extremos y vuelve al partir', async () => {
+  const t = await setup({ mode: 'route' });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    const n = (await t.get('/api/timer')).rows.length;
+    await t.api({ action: 'timerScroll', delta: 1 });
+    assert.strictEqual((await t.get('/api/timer')).scroll, 1);
+    await t.api({ action: 'timerScroll', delta: 99 });
+    assert.strictEqual((await t.get('/api/timer')).scroll, n - 1, 'no pasa del último split');
+    await t.api({ action: 'timerScroll', delta: -99 });
+    assert.strictEqual((await t.get('/api/timer')).scroll, 0, 'en el primero no hay nada antes');
+    await t.api({ action: 'timerScroll', delta: 2 });
+    await t.api({ action: 'timerScroll', to: 0 });
+    assert.strictEqual((await t.get('/api/timer')).scroll, 0);
+    await t.api({ action: 'timerScroll', delta: 2 });
+    t.clock.t += 60000;
+    t.writeSave({ challenges: { 1: 1 } });
+    t.tick();
+    assert.strictEqual((await t.get('/api/timer')).scroll, 0, 'al partir vuelve al split actual');
   } finally { t.done(); }
 });
