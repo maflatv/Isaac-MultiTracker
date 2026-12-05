@@ -277,7 +277,7 @@ function toggleInList(list, id, on) {
 }
 
 function saveLabel(s) {
-  const owner = s.account === 'local' ? tr('save.local') : tr('save.account', { account: s.account });
+  const owner = s.account === 'local' ? tr('save.local') : s.account === 'rgon' ? tr('save.rgon', { dir: s.dir || '' }) : tr('save.account', { account: s.account });
   const prog = s.deadGod ? 'Dead God' : s.achievements ? tr('save.achievements', s.achievements) : tr('save.noData');
   const time = s.playtime ? ` · ${I18N.duration(lang, s.playtime)}` : '';
   return `${owner} · ${tr('save.slot', { slot: s.slot })} · ${prog}${time} · ${new Date(s.mtime).toLocaleDateString(lang)}`;
@@ -896,7 +896,11 @@ async function refreshStatus() {
   else if (src.error) $('saveStatus').textContent = (s.progress ? tr('save.lastValid') : '') + src.error;
   else {
     const time = s.playtime ? tr('save.playtime', { time: I18N.duration(lang, s.playtime) }) : '';
-    $('saveStatus').textContent = tr('save.reading', { file: src.file }) + time + (s.progress && s.progress.complete ? tr('save.complete') : '');
+    const fmt = src.format ? tr('save.format', { header: src.format.header || '?', achievements: src.format.achievements }) : '';
+    const warns = (src.warnings || []).map(w => '
+' + (w.key.startsWith('save.info.') ? 'ℹ ' : '⚠ ') + w.text).join('');
+    $('saveStatus').textContent = tr('save.reading', { file: src.file }) + time + (s.progress && s.progress.complete ? tr('save.complete') : '') + fmt + warns;
+    $('saveStatus').style.whiteSpace = warns ? 'pre-line' : '';
   }
   syncObs(s.obs);
   renderUpdate(s.update);

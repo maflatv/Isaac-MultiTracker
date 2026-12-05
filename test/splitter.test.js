@@ -10,12 +10,16 @@ const { buildSave } = require('./build-save.js');
 
 // Un splitter con su carpeta de datos, un guardado propio y un reloj que se mueve a mano (clock.t, en ms).
 // writeSave(set) cambia el guardado como lo haría el juego; tick() hace una vuelta del bucle.
-async function setup(settings, stored) {
+// opts.file: ruta del guardado dentro de la carpeta; opts.id: su id; opts.save: opciones de buildSave. stored puede ser
+// una función que recibe la ruta del guardado. sel es el guardado elegido y se puede cambiar durante la prueba.
+async function setup(settings, stored, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-splitter-'));
-  const saveFile = path.join(dir, 'rep+persistentgamedata1.dat');
+  const saveFile = path.join(dir, opts.file || 'rep+persistentgamedata1.dat');
+  fs.mkdirSync(path.dirname(saveFile), { recursive: true });
+  if (typeof stored === 'function') stored = stored(saveFile);
   let version = 0;
   const writeSave = set => {
-    fs.writeFileSync(saveFile, buildSave({ set }));
+    fs.writeFileSync(saveFile, buildSave({ ...opts.save, set }));
     // La fecha cambia en cada escritura aunque sea en el mismo milisegundo.
     const t = new Date(Date.now() + ++version * 1000);
     fs.utimesSync(saveFile, t, t);
@@ -28,7 +32,8 @@ async function setup(settings, stored) {
   const gameData = () => ({ collection: [1], achievements: new Map(), achievementName: id => `#${id}` });
   // syncs: veces que el splitter pidió volver a registrar los atajos (lo que hace desktop/main.js).
   const hotkeySyncs = { n: 0 };
-  const splitter = createSplitter({ dataDir: dir, timer, gameData, selectedSave: () => ({ id: '123/1', file: saveFile }), currentRun: () => run, now: () => clock.t, onHotkeys: () => hotkeySyncs.n++ });
+  const sel = { id: opts.id || '123/1', file: saveFile };
+  const splitter = createSplitter({ dataDir: dir, timer, gameData, selectedSave: () => ({ ...sel }), currentRun: () => run, now: () => clock.t, onHotkeys: () => hotkeySyncs.n++ });
   const api = async body => JSON.parse((await splitter.respond({ method: 'POST', pathname: '/api/livesplit', readJsonBody: async () => body })).body);
   const get = async p => JSON.parse((await splitter.respond({ method: 'GET', pathname: p })).body);
   await api({ action: 'settings', settings: { enabled: true, ...settings } });
@@ -41,7 +46,7 @@ async function setup(settings, stored) {
   const tick = () => splitter.tick();
   // Tiempos de los splits hechos (null = saltado).
   const times = () => timer.splits.map(s => s.time);
-  return { timer, splitter, api, get, ev, tick, writeSave, run, dir, clock, times, done, hotkeySyncs };
+  return { timer, splitter, api, get, ev, tick, writeSave, run, dir, clock, times, done, hotkeySyncs, sel, saveFile };
 }
 
 const ROUTE = {
@@ -592,5 +597,72 @@ test('desplazar la vista: se mueve, no pasa de los extremos y vuelve al partir',
     t.writeSave({ challenges: { 1: 1 } });
     t.tick();
     assert.strictEqual((await t.get('/api/timer')).scroll, 0, 'al partir vuelve al split actual');
+  } finally { t.done(); }
+});
+
+// ---------- Comprobación con el guardado ----------
+const RGON5 = { file: path.join('Repentogon', 'rgon_persistentgamedata5.dat'), id: 'rgon:abcd1234/5' };
+
+test('el mismo archivo elegido por otra vía (ruta a mano → REPENTOGON) sigue la misma run', async () => {
+  const t = await setup({ mode: 'route' }, file => ({ session: { saveId: 'custom:' + file, base: 3600, achCount: 0, finished: false } }), RGON5);
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    t.ev('start', { mode: 'Continue', slot: 2, seed: 'AAAA BBBB', run: t.run });
+    assert.strictEqual(t.timer.time(), 3600);
+    const stored = JSON.parse(fs.readFileSync(path.join(t.dir, 'livesplit.json'), 'utf8'));
+    assert.strictEqual(stored.session.saveId, RGON5.id);
+  } finally { t.done(); }
+});
+
+test('otro archivo sí empieza una run nueva', async () => {
+  const t = await setup({ mode: 'route' }, { session: { saveId: 'custom:' + path.join(os.tmpdir(), 'otro', 'rgon_persistentgamedata5.dat'), base: 3600, achCount: 0, finished: false } }, RGON5);
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    t.ev('start', { mode: 'New', slot: 2, seed: 'AAAA BBBB', run: t.run });
+    assert.strictEqual(t.timer.time(), 0);
+  } finally { t.done(); }
+});
+
+test('More Save Slots: el archivo 5 es la ranura 2 del log', async () => {
+  const t = await setup({ mode: 'route' }, null, RGON5);
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    assert.strictEqual(t.timer.phase, 'NotRunning', 'otra ranura no arranca');
+    t.ev('start', { mode: 'New', slot: 2, seed: 'AAAA BBBB', run: t.run });
+    assert.strictEqual(t.timer.phase, 'Running');
+  } finally { t.done(); }
+});
+
+test('al reabrir, los logros de la sesión se comprueban con el archivo', async () => {
+  const t = await setup({ mode: 'route' }, { session: { saveId: '123/1', base: 3600, achCount: 3, finished: false } });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    const ach = {};
+    for (let i = 1; i <= 20; i++) ach[i] = 1;
+    t.writeSave({ achievements: ach });
+    t.ev('start', { mode: 'Continue', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    t.tick();
+    const stored = JSON.parse(fs.readFileSync(path.join(t.dir, 'livesplit.json'), 'utf8'));
+    assert.strictEqual(stored.session.achCount, 20);
+    assert.strictEqual(stored.session.base, 3600, 'comprobar no reinicia el tiempo');
+    const st = await t.get('/api/livesplit');
+    assert.ok(st.actions.some(a => a.key === 'act.verified' && a.vars.before === 3 && a.vars.now === 20));
+  } finally { t.done(); }
+});
+
+test('un split que no existe en la versión del guardado se salta solo y se avisa', async () => {
+  const route = { ...ROUTE, segments: [{ name: 'Solo en 1.9.7.17', conds: [{ t: 'ach', id: 641 }], sure: true }, ...ROUTE.segments] };
+  const t = await setup({ mode: 'route' }, null, { save: { achievements: 641 } });
+  try {
+    await t.api({ action: 'route', route });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    t.tick();
+    assert.deepStrictEqual(t.times(), [null]);
+    const st = await t.get('/api/livesplit');
+    assert.strictEqual(st.segments[0].unavailable, true);
+    assert.deepStrictEqual(st.verify.unavailable, { count: 1, names: ['Solo en 1.9.7.17'] });
+    assert.strictEqual(st.verify.format.achievements, 640);
+    assert.ok(st.actions.some(a => a.key === 'act.unavailable'));
   } finally { t.done(); }
 });

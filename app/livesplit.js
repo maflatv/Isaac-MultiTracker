@@ -264,6 +264,22 @@ function renderSession() {
   const s = status.session, save = status.save;
   $('sessionTime').textContent = s.finished ? tr('session.finished', { time: fmt(s.base) }) : s.base > 0 ? tr('session.time', { time: fmt(s.base) }) : tr('session.none');
   $('sessionSave').textContent = save.achievements === null ? tr('session.noSave') : tr('session.save', { done: save.achievements, total: save.total });
+  $('sessionVerify').textContent = verifyText(status.verify);
+}
+
+// Comprobación del guardado: su versión, los avisos y lo que no cuadra entre los splits y el archivo.
+function verifyText(v) {
+  if (!v) return '';
+  const lines = [];
+  if (v.format) lines.push(tr('verify.format', { header: v.format.header || '?', achievements: v.format.achievements }));
+  for (const w of v.warnings || []) lines.push((w.key.startsWith('save.info.') ? 'ℹ ' : '⚠ ') + (w.text || w.key));
+  const list = l => l.names.join(', ') + (l.count > l.names.length ? '…' : '');
+  if (v.unavailable && v.unavailable.count) lines.push('ℹ ' + tr('verify.unavailable', { count: v.unavailable.count, names: list(v.unavailable) }));
+  if (v.notInSave && v.notInSave.count) lines.push('⚠ ' + tr('verify.notInSave', { count: v.notInSave.count, names: list(v.notInSave) }));
+  if (v.doneAhead) lines.push('ℹ ' + tr('verify.doneAhead', { count: v.doneAhead }));
+  if (v.format && lines.length === 1) lines.push('✓ ' + tr('verify.ok'));
+  return lines.join('
+');
 }
 
 function renderRoute() {
@@ -300,6 +316,7 @@ function renderSegments() {
     tags.className = 'seg-tags';
     const tag = (cls, text) => { const t = document.createElement('span'); t.className = 'tag ' + cls; t.textContent = text; tags.append(t); };
     if (s.done) tag('done', tr('seg.done'));
+    if (s.unavailable) tag('manual', tr('seg.unavailable'));
     if (!s.conds.length && !byLog) tag('manual', tr('seg.manual'));
     else if (!s.sure) tag('review', tr('seg.review'));
     if (editable) {

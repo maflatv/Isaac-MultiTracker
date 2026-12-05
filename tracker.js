@@ -10,7 +10,7 @@ const { listFonts } = require('./lib/fonts.js');
 const { RunLog } = require('./lib/log.js');
 const { createAchievementIcons } = require('./lib/steamicons.js');
 const { COSTUMES, OWNER_SPRITES } = require('./lib/resources.js');
-const { SaveError, parseSave, summarize, listSaves, COUNTER_GOALS, WATCHED_ACHIEVEMENTS } = require('./lib/save.js');
+const { SaveError, parseSave, summarize, listSaves, formatWarnings, fileSlot, engineSlot, fileKey, COUNTER_GOALS, WATCHED_ACHIEVEMENTS } = require('./lib/save.js');
 const { loadGameData, floorLabel, TRANSFORMS, TRANSFORM_GOAL } = require('./lib/gamedata.js');
 const { loadModCatalog } = require('./lib/mods.js');
 const { LANGUAGES, resolve: resolveLanguage, t } = require('./app/i18n.js');
@@ -181,6 +181,7 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
   const RUNS_FILE = path.join(dataDir, 'cache', 'runs.json');
   // Fuera de cache/: no se puede volver a calcular, así que no debe borrarse al limpiar la caché.
   const PLAYTIME_FILE = path.join(dataDir, 'playtime.json');
+  const PROFILES_FILE = path.join(dataDir, 'known-profiles.json');
   const APP_ASSETS = 'app';
   const choosePath = options.pickFile || pickFile;
   const achievementIcons = createAchievementIcons({ steamUserdata, cacheDir: path.join(dataDir, 'cache', 'achievements') });
@@ -262,7 +263,18 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
   // ---------- Fuentes ----------
   let data = null;
   const gameData = () => (data = data || loadGameData(resDir));
-  const saves = () => listSaves(steamUserdata, gameDir);
+  // Carpetas de partidas que han estado enlazadas (junction) en lugar de la de Documentos, como la de una instancia
+  // aparte: se recuerdan para seguir viendo sus guardados de REPENTOGON cuando la carpeta vuelve a ser la normal.
+  let knownProfiles = (readJson(PROFILES_FILE, []) || []).filter(d => typeof d === 'string');
+  function rememberProfile() {
+    let real;
+    try { real = fs.realpathSync.native(gameDir); } catch { return; }
+    const plain = process.platform === 'win32' ? path.resolve(gameDir).toLowerCase() : path.resolve(gameDir);
+    if (fileKey(real) === plain || knownProfiles.some(d => fileKey(d) === fileKey(real))) return;
+    knownProfiles = [...knownProfiles, real];
+    try { writeFile(PROFILES_FILE, JSON.stringify(knownProfiles, null, 2)); } catch { /* se recuerda solo en esta sesión */ }
+  }
+  const saves = () => { rememberProfile(); return listSaves(steamUserdata, gameDir, knownProfiles.filter(d => fs.existsSync(d))); };
   // Objetos y personajes de los mods con que se jugó cada partida (run.mods), uno por lista de mods. La clave va en la
   // dirección de sus iconos, para que no se confundan los de partidas con otros mods.
   const modCatalogs = new Map();
@@ -286,7 +298,16 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
   let timesChanged = false;
 
   // La ranura viene en el log; la cuenta, de la sesión de Steam abierta o, si no, del guardado de esa ranura modificado más tarde.
+  // Si el guardado elegido está en la carpeta de partidas del log (REPENTOGON, More Save Slots, un archivo elegido a mano)
+  // y su ranura es la del log, la partida es suya.
   function saveIdForSlot(slot) {
+    try {
+      const sel = selectedSave(loadConfig());
+      const dir = fileKey(gameDir) + path.sep;
+      if (sel.id.startsWith('rgon:') || sel.id.startsWith(CUSTOM_SAVE + ':')) {
+        if (fileKey(sel.file).startsWith(dir) && engineSlot(fileSlot(sel.file)) === +slot) return timeIdOf(sel.id, sel.file) || sel.id;
+      }
+    } catch { /* sin guardado elegido */ }
     const candidates = saves().filter(s => s.slot === +slot);
     const active = activeSteamAccount();
     const s = candidates.find(x => x.account === active) || candidates.sort((a, b) => b.mtime - a.mtime)[0];
@@ -309,14 +330,21 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
   // Un archivo elegido a mano cuenta como el guardado de Steam o local que sea, si es uno de ellos.
   const timeIdOf = (id, file) => {
     if (!id || !id.startsWith(CUSTOM_SAVE + ':')) return id;
-    const same = saves().find(s => path.resolve(s.file).toLowerCase() === path.resolve(file).toLowerCase());
+    const key = fileKey(file);
+    const same = saves().find(s => fileKey(s.file) === key);
     return same ? same.id : null;
   };
 
   // Las extensiones solo reciben lo que pasa a partir de ahora, no lo que se relee del log al abrir MultiTracker.
   const extensions = [];
   let logLive = false;
-  const onLogEvent = (type, d) => { if (logLive) for (const x of extensions) if (x.onLogEvent) x.onLogEvent(type, d); };
+  // Partidas nuevas empezadas por ranura del log desde que se abrió el tracker, para avisar si el archivo no cambia.
+  const startsBySlot = {};
+  const onLogEvent = (type, d) => {
+    if (!logLive) return;
+    if (type === 'start' && d.mode !== 'Continue') startsBySlot[d.slot] = (startsBySlot[d.slot] || 0) + 1;
+    for (const x of extensions) if (x.onLogEvent) x.onLogEvent(type, d);
+  };
   const runLog = new RunLog(path.join(gameDir, 'log.txt'), readJson(RUNS_FILE, {}), id => gameData().actives.has(id) || !!(modsOf(runLog.run) || { actives: new Set() }).actives.has(id), id => gameData().quests.has(id), recordFrames, onLogEvent);
   // Id de Steam de 64 bits de la cuenta abierta: el nombre de quien juega en este PC en las partidas online.
   let localUser;
@@ -343,7 +371,7 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
   logLive = true;
 
   // Se conserva la última lectura válida: el juego puede estar escribiendo el archivo justo en ese momento.
-  const saveCache = { id: null, mtime: 0, progress: null, error: null };
+  const saveCache = { id: null, mtime: 0, progress: null, error: null, startsAt: null };
   // Nunca se cambia de archivo por iniciativa propia: otro guardado mostraría un progreso que no es el elegido.
   function selectedSave({ saveId, saveFile }) {
     if (!saveId) throw new UserError('err.chooseSave');
@@ -364,20 +392,38 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
       if (!(e instanceof UserError)) throw e;
       return { id: null, file: null, progress: null, error: describeError(e, lang) };
     }
+    const slot = engineSlot(fileSlot(s.file));
     if (saveCache.id !== s.id || saveCache.mtime !== s.mtime) {
       if (saveCache.id !== s.id) saveCache.progress = null;
       saveCache.id = s.id; saveCache.mtime = s.mtime;
+      saveCache.startsAt = startsBySlot[slot] || 0;
       try {
         saveCache.progress = summarize(parseSave(fs.readFileSync(s.file)), gameData().collection);
         saveCache.error = null;
       } catch (e) { saveCache.error = e; }
     }
-    return { id: s.id, file: s.file, mtime: s.mtime, progress: saveCache.progress, error: saveCache.error && describeError(saveCache.error, lang) };
+    const progress = saveCache.progress;
+    return { id: s.id, file: s.file, mtime: s.mtime, progress, format: progress && progress.format, warnings: saveWarnings(s, progress, slot).map(w => ({ ...w, text: t(lang, w.key, w.vars) })), error: saveCache.error && describeError(saveCache.error, lang) };
+  }
+
+  // Avisos sobre el archivo elegido, como claves de app/i18n.js: versión distinta del catálogo, ranura distinta de la
+  // del log (otro archivo que el que se está jugando) y archivo que no cambia aunque se empiecen partidas en su ranura.
+  // El juego escribe el archivo al terminar una partida o al salir al menú, no mientras se juega.
+  const STALE_STARTS = 3;
+  function saveWarnings(s, progress, slot) {
+    const out = progress && progress.format ? formatWarnings(progress.format, gameData().achievements.size) : [];
+    const r = runLog.run;
+    const inThisDir = s.file && fileKey(s.file).startsWith(fileKey(gameDir) + path.sep);
+    if (r && slot && inThisDir && +r.slot !== slot) out.push({ key: 'save.warn.slot', vars: { log: r.slot, file: fileSlot(s.file) } });
+    const starts = (startsBySlot[slot] || 0) - (saveCache.startsAt || 0);
+    if (slot && inThisDir && starts >= STALE_STARTS) out.push({ key: 'save.warn.stale', vars: { runs: starts } });
+    return out;
   }
 
   // ---------- Extensiones (edición avanzada) ----------
   const currentSave = () => { try { return selectedSave(loadConfig()); } catch { return null; } };
-  for (const create of options.extensions || []) extensions.push(create({ dataDir, gameData, selectedSave: currentSave, currentRun: () => runLog.run }));
+  const currentWarnings = () => { try { const c = loadConfig(); return readProgress(c, languageOf(c)).warnings || []; } catch { return []; } };
+  for (const create of options.extensions || []) extensions.push(create({ dataDir, gameData, selectedSave: currentSave, currentRun: () => runLog.run, saveWarnings: currentWarnings }));
 
   // El nombre de un objeto glitcheado son bytes al azar: sin caracteres de control y, si no queda nada, un marcador.
   // El log se lee como latin1, pero el juego escribe esos bytes en UTF-8: se recodifican para verlos como en el log.
@@ -523,7 +569,7 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
       config, run: runView(langs.view, langs.names), progress: save.progress,
       // Segundos jugados en el archivo elegido desde que se registra; null si no es un guardado conocido.
       playtime: timeIdOf(save.id, save.file) ? secondsOf(timeIdOf(save.id, save.file)) : null,
-      sources: { log: logStatus, save: { id: save.id, file: save.file, mtime: save.mtime, error: save.error } },
+      sources: { log: logStatus, save: { id: save.id, file: save.file, mtime: save.mtime, format: save.format, warnings: save.warnings, error: save.error } },
     };
   }
 
@@ -535,7 +581,7 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
       saves: saves().map(s => {
         let p = null;
         try { p = summarize(parseSave(fs.readFileSync(s.file)), collection); } catch { /* se muestra sin datos */ }
-        return { id: s.id, account: s.account, slot: s.slot, mtime: s.mtime, achievements: p && p.achievements, deadGod: !!(p && p.deadGod), playtime: secondsOf(s.id) };
+        return { id: s.id, account: s.account, slot: s.slot, dir: s.dir, engineSlot: s.engineSlot, mtime: s.mtime, achievements: p && p.achievements, deadGod: !!(p && p.deadGod), playtime: secondsOf(s.id) };
       }),
       goals: COUNTER_GOALS.map(g => ({ id: g.id, name: t(lang, 'goal.' + g.id), goal: g.goal })),
       watched: WATCHED_ACHIEVEMENTS.map(id => ({ id: 's' + id, name: achievementName(id, lang) })),

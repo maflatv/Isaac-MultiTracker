@@ -1,9 +1,10 @@
 // Guardados construidos a mano para las pruebas (no es un archivo de pruebas: node --test solo ejecuta *.test.js).
 // Guardado mínimo: cabecera y los bloques que se leen (logros, contadores, objetos vistos y desafíos).
 // Cada bloque: tipo, tamaño (sin usar), número de elementos y los datos. Contadores de 4 bytes, el resto de 1.
-function buildSave({ achievements = 641, counters = 500, collectibles = 733, challenges = 46, set = {} } = {}) {
+// header: versión del formato tras ISAACNGSAVE (09R hasta la v1.9.7.18, 10R desde la v1.9.7.19).
+function buildSave({ achievements = 641, counters = 500, collectibles = 733, challenges = 46, header = '09R', set = {} } = {}) {
   const parts = [Buffer.alloc(0x14)];
-  parts[0].write('ISAACNGSAVE', 0, 'latin1');
+  parts[0].write('ISAACNGSAVE' + header, 0, 'latin1');
   const block = (type, count, size, values = {}) => {
     const head = Buffer.alloc(12);
     head.writeInt32LE(type, 0);

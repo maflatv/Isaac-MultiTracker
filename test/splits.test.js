@@ -80,3 +80,16 @@ test('solo se aceptan condiciones conocidas y con valores válidos', () => {
   assert.strictEqual(S.cleanCondition({ t: 'eval', id: 1 }), null);
   assert.strictEqual(S.cleanCondition({ t: 'ach', id: '5' }), null);
 });
+
+test('un split que no existe en la versión del guardado queda como no disponible', () => {
+  const { parseSave } = require('../lib/save.js');
+  const f = S.saveFacts(parseSave(buildSave({ achievements: 641, challenges: 46 })), [1]);
+  assert.strictEqual(S.segmentState({ conds: [{ t: 'ach', id: 641 }] }, f), 'unavailable');
+  assert.strictEqual(S.segmentState({ conds: [{ t: 'ach', id: 640 }] }, f), 'pending');
+  assert.strictEqual(S.segmentState({ conds: [{ t: 'challenge', id: 46 }] }, f), 'unavailable');
+  assert.strictEqual(S.segmentState({ conds: [{ t: 'achCount', min: 641 }] }, f), 'unavailable');
+  assert.strictEqual(S.segmentState({ conds: [] }, f), 'manual');
+  // Con una condición disponible, cuenta solo esa.
+  const g = S.saveFacts(parseSave(buildSave({ achievements: 641, set: { achievements: { 5: 1 } } })), [1]);
+  assert.strictEqual(S.segmentState({ conds: [{ t: 'ach', id: 5 }, { t: 'ach', id: 700 }] }, g), 'done');
+});
