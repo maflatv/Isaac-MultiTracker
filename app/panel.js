@@ -897,8 +897,7 @@ async function refreshStatus() {
   else {
     const time = s.playtime ? tr('save.playtime', { time: I18N.duration(lang, s.playtime) }) : '';
     const fmt = src.format ? tr('save.format', { header: src.format.header || '?', achievements: src.format.achievements }) : '';
-    const warns = (src.warnings || []).map(w => '
-' + (w.key.startsWith('save.info.') ? 'ℹ ' : '⚠ ') + w.text).join('');
+    const warns = (src.warnings || []).map(w => '\n' + (w.key.startsWith('save.info.') ? 'ℹ ' : '⚠ ') + w.text).join('');
     $('saveStatus').textContent = tr('save.reading', { file: src.file }) + time + (s.progress && s.progress.complete ? tr('save.complete') : '') + fmt + warns;
     $('saveStatus').style.whiteSpace = warns ? 'pre-line' : '';
   }

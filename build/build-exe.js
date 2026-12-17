@@ -43,6 +43,8 @@ function stage() {
     const to = path.join(STAGE, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(path.join(ROOT, rel), to);
+    // Un solo error de sintaxis deja una ventana entera sin funcionar (1.14.5): con él no se compila.
+    if (rel.endsWith('.js')) execFileSync(process.execPath, ['--check', to], { stdio: 'inherit' });
   }
   // electron-updater, para que la versión instalada se actualice. El portable lo lleva también, pero no lo usa.
   fs.cpSync(path.join(installRuntime(), 'node_modules'), path.join(STAGE, 'node_modules'), { recursive: true });
