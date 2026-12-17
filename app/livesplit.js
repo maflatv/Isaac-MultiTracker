@@ -278,8 +278,7 @@ function verifyText(v) {
   if (v.notInSave && v.notInSave.count) lines.push('⚠ ' + tr('verify.notInSave', { count: v.notInSave.count, names: list(v.notInSave) }));
   if (v.doneAhead) lines.push('ℹ ' + tr('verify.doneAhead', { count: v.doneAhead }));
   if (v.format && lines.length === 1) lines.push('✓ ' + tr('verify.ok'));
-  return lines.join('
-');
+  return lines.join('\n');
 }
 
 function renderRoute() {
