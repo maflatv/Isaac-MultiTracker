@@ -666,3 +666,21 @@ test('un split que no existe en la versión del guardado se salta solo y se avis
     assert.ok(st.actions.some(a => a.key === 'act.unavailable'));
   } finally { t.done(); }
 });
+
+test('reordenar segmentos no jugados cambia la ruta y la vista de OBS a la vez, y los splits siguen al segmento', async () => {
+  const t = await setup({ mode: 'route' });
+  try {
+    await t.api({ action: 'route', route: ROUTE });
+    const names = ROUTE.segments.map(s => s.name);
+    // Sin intento se puede mover todo.
+    const r = await t.api({ action: 'reorder', order: [1, 0, 2] });
+    assert.deepStrictEqual(r.segments.map(s => s.name), [names[1], names[0], names[2]]);
+    assert.deepStrictEqual((await t.get('/api/timer')).rows.map(x => x.name), [names[1], names[0], names[2]]);
+    await t.api({ action: 'reorder', order: [1, 0, 2] });
+    t.ev('start', { mode: 'New', slot: 1, seed: 'AAAA BBBB', run: t.run });
+    // En marcha: el primero es el actual, solo se mueven los posteriores.
+    assert.strictEqual((await t.api({ action: 'reorder', order: [1, 0, 2] })).error, 'err.reorderPlayed');
+    const r2 = await t.api({ action: 'reorder', order: [0, 2, 1] });
+    assert.deepStrictEqual(r2.segments.map(s => s.name), [names[0], names[2], names[1]]);
+  } finally { t.done(); }
+});

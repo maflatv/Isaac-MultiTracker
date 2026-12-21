@@ -278,7 +278,7 @@ function toggleInList(list, id, on) {
 
 function saveLabel(s) {
   const owner = s.account === 'local' ? tr('save.local') : s.account === 'rgon' ? tr('save.rgon', { dir: s.dir || '' }) : tr('save.account', { account: s.account });
-  const prog = s.deadGod ? 'Dead God' : s.achievements ? tr('save.achievements', s.achievements) : tr('save.noData');
+  const prog = s.deadGod ? 'Dead God' : s.achievements ? `${tr('save.achievements', s.achievements)} (${Math.floor((s.achievements.done / s.achievements.total) * 1000) / 10}%)` : tr('save.noData');
   const time = s.playtime ? ` · ${I18N.duration(lang, s.playtime)}` : '';
   return `${owner} · ${tr('save.slot', { slot: s.slot })} · ${prog}${time} · ${new Date(s.mtime).toLocaleDateString(lang)}`;
 }

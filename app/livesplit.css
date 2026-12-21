@@ -43,3 +43,8 @@
 .time-edit-list li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .time-edit-list li.clock { list-style: none; margin-top: 4px; font-weight: 600; }
 .time-edit-list input { width: 100%; font-variant-numeric: tabular-nums; }
+.ls-segments li.movable { cursor: grab; }
+.ls-segments li.dragging { opacity: .4; }
+.ls-segments li.drop-before { box-shadow: 0 -3px 0 var(--accent2); }
+.ls-segments li.drop-after { box-shadow: 0 3px 0 var(--accent2); }
+.ls-segments li.drop-swap { outline: 2px dashed var(--accent2); outline-offset: -2px; }

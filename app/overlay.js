@@ -114,10 +114,18 @@ function el(tag, className, text) {
   return e;
 }
 
-function meter(label, done, total) {
+// Porcentaje con un decimal, recortado (no redondeado) para no enseñar 100% con algo pendiente: "64,4%", "100%".
+function percent(done, total) {
+  if (!total) return '';
+  if (done >= total) return '100%';
+  const v = Math.floor((done / total) * 1000) / 10;
+  return v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+}
+
+function meter(label, done, total, withPercent) {
   const m = el('div', 'meter' + (done >= total ? ' done' : ''));
   const head = el('div', 'meter-head');
-  head.append(el('span', '', label), el('b', '', `${done}/${total}`));
+  head.append(el('span', '', label), el('b', '', withPercent ? `${done}/${total} · ${percent(done, total)}` : `${done}/${total}`));
   const track = el('div', 'meter-track'), fill = el('i');
   fill.style.width = Math.min(100, (done / total) * 100) + '%';
   track.append(fill);
@@ -209,14 +217,15 @@ function progressContent(s) {
   if (!p || p.complete) return [meters, tags, grid];
   const style = progressStyle(options), bars = s.config.asBars || [];
   const asIcon = id => (style === 'mixed' ? !bars.includes(id) : style === 'icons');
-  const total = (on, key, iconKey, label, x) => {
+  // withPercent: solo el total de logros enseña además el porcentaje alcanzado.
+  const total = (on, key, iconKey, label, x, withPercent) => {
     const done = x.done >= x.total;
     if (!on || (options.hideDone && done)) return;
-    if (!asIcon(key)) { meters.append(meter(label, x.done, x.total)); return; }
-    const value = `${x.done}/${x.total}`;
-    grid.append(achTile(TOTAL_ICONS[iconKey], `${label} ${value}`, done, value, () => meter(label, x.done, x.total)));
+    if (!asIcon(key)) { meters.append(meter(label, x.done, x.total, withPercent)); return; }
+    const value = withPercent ? `${x.done}/${x.total} · ${percent(x.done, x.total)}` : `${x.done}/${x.total}`;
+    grid.append(achTile(TOTAL_ICONS[iconKey], `${label} ${value}`, done, value, () => meter(label, x.done, x.total, withPercent)));
   };
-  total(show.achievements, 'achievements', 'achievements', tr('view.achievements'), p.achievements);
+  total(show.achievements, 'achievements', 'achievements', tr('view.achievements'), p.achievements, true);
   total(show.collection, 'collection', 'items', tr('view.items'), p.items);
   total(show.marksHard, 'marksHard', 'marksHard', tr('view.marksHard'), p.marksHard);
   total(show.marksAny, 'marksAny', 'marksAny', tr('view.marks'), p.marksAny);

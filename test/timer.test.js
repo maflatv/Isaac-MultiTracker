@@ -189,3 +189,46 @@ test('formato de tiempo de los .lss, con días', () => {
   assert.strictEqual(parseTime('1.01:00:00'), 90000);
   assert.strictEqual(parseTime(formatTime(61.5)), 61.5);
 });
+
+test('reorder: mueve solo segmentos no jugados y los golds y el PB siguen a su segmento', () => {
+  const s = setup();
+  try {
+    const timer = s.make();
+    const names = ['A', 'B', 'C', 'D'];
+    timer.setRoute('r', names);
+    timer.start();
+    // Primer intento completo: duraciones A=10, B=20, C=30, D=40.
+    [10, 20, 30, 40].forEach((d, i) => { s.clock.t += d * 1000; timer.split(names[i]); });
+    timer.reset();
+    timer.start();
+    s.clock.t += 5000;
+    timer.split('A');
+    // A está jugada y B es la actual: solo C y D se pueden mover.
+    assert.strictEqual(timer.firstMovable(), 2);
+    assert.strictEqual(timer.reorder([1, 0, 2, 3]), 'err.reorderPlayed');
+    assert.strictEqual(timer.reorder([0, 1, 2]), 'err.reorder');
+    assert.strictEqual(timer.reorder([0, 1, 3, 2]), null);
+    const v = timer.view();
+    assert.deepStrictEqual(v.rows.map(r => r.name), ['A', 'B', 'D', 'C']);
+    // PB acumulado: A 10, B 30, D 70, C 100; golds por segmento: 5 (A nuevo), 20, 40, 30.
+    assert.deepStrictEqual(v.rows.map(r => r.pb), [10, 30, 70, 100]);
+    assert.deepStrictEqual(timer.record('r').golds, [5, 20, 40, 30]);
+    assert.strictEqual(v.pb, 100);
+    // Se guarda y sobrevive a reabrir.
+    assert.deepStrictEqual(s.make().view().rows.map(r => r.name), ['A', 'B', 'D', 'C']);
+  } finally { s.done(); }
+});
+
+test('reorder: sin intento se puede mover todo y terminado no se mueve nada', () => {
+  const s = setup();
+  try {
+    const timer = s.make();
+    timer.setRoute('r', NAMES);
+    assert.strictEqual(timer.reorder([2, 0, 1]), null);
+    assert.deepStrictEqual(timer.view().rows.map(r => r.name), ['C', 'A', 'B']);
+    timer.start();
+    ['C', 'A', 'B'].forEach(n => { s.clock.t += 1000; timer.split(n); });
+    assert.strictEqual(timer.phase, 'Ended');
+    assert.strictEqual(timer.reorder([0, 2, 1]), 'err.reorderPlayed');
+  } finally { s.done(); }
+});

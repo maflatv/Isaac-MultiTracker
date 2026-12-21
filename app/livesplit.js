@@ -292,9 +292,10 @@ function renderRoute() {
 function renderSegments() {
   const segs = status.segments, t = status.timer;
   const current = t.phase === 'Running' || t.phase === 'Paused' ? t.index : -1;
-  const key = JSON.stringify([segs, current, status.settings.mode, lang, !!catalog]);
+  const movable = status.settings.mode === 'route' ? t.movableFrom : Infinity;
+  const key = JSON.stringify([segs, current, movable, status.settings.mode, lang, !!catalog]);
   $('segEmpty').hidden = segs.length > 0;
-  if (key === lastSegments) return;
+  if (key === lastSegments || dragFrom >= 0) return;
   lastSegments = key;
   const list = $('segments');
   list.textContent = '';
@@ -319,6 +320,23 @@ function renderSegments() {
     if (!s.conds.length && !byLog) tag('manual', tr('seg.manual'));
     else if (!s.sure) tag('review', tr('seg.review'));
     if (editable) {
+      if (i >= movable) {
+        li.classList.add('movable');
+        li.draggable = true;
+        li.title = tr('seg.drag');
+        li.dataset.i = i;
+        const mv = (text, title, to) => {
+          const m = document.createElement('button');
+          m.type = 'button';
+          m.textContent = text;
+          m.title = title;
+          m.disabled = to < movable || to >= segs.length;
+          m.addEventListener('click', () => moveSegments(i, to, 'swap'));
+          tags.append(m);
+        };
+        mv('▲', tr('seg.up'), i - 1);
+        mv('▼', tr('seg.down'), i + 1);
+      }
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = tr('seg.edit');
@@ -331,6 +349,64 @@ function renderSegments() {
   const cur = list.querySelector('li.current');
   if (cur) cur.scrollIntoView({ block: 'nearest' });
 }
+
+// ---------- Mover segmentos no jugados ----------
+// Arrastrar un segmento: sobre el centro de otro se intercambian; sobre su borde superior o inferior se inserta antes o
+// después. Los jugados y el actual no se mueven. El servidor cambia el cronómetro y la ruta a la vez, y la fuente de OBS
+// lo recoge en su siguiente lectura.
+let dragFrom = -1;
+
+function moveOrder(from, to, how) {
+  const order = status.segments.map((_, k) => k);
+  if (how === 'swap') [order[from], order[to]] = [order[to], order[from]];
+  else {
+    order.splice(from, 1);
+    order.splice(how === 'before' ? (to > from ? to - 1 : to) : (to > from ? to : to + 1), 0, from);
+  }
+  return order;
+}
+
+async function moveSegments(from, to, how) {
+  if (from === to) return;
+  $('routeError').textContent = '';
+  try {
+    status = await post({ action: 'reorder', order: moveOrder(from, to, how) });
+    lastSegments = '';
+    render();
+  } catch (e) { $('routeError').textContent = e.message; }
+}
+
+function dropZone(e, li) {
+  const r = li.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
+  return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'swap';
+}
+function clearDrop() { for (const x of $('segments').querySelectorAll('.drop-before,.drop-after,.drop-swap')) x.classList.remove('drop-before', 'drop-after', 'drop-swap'); }
+
+$('segments').addEventListener('dragstart', e => {
+  const li = e.target.closest && e.target.closest('li.movable');
+  if (!li) { e.preventDefault(); return; }
+  dragFrom = +li.dataset.i;
+  li.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', String(dragFrom));
+});
+$('segments').addEventListener('dragover', e => {
+  const li = e.target.closest && e.target.closest('li.movable');
+  if (dragFrom < 0 || !li || +li.dataset.i === dragFrom) return;
+  e.preventDefault();
+  clearDrop();
+  li.classList.add('drop-' + dropZone(e, li));
+});
+$('segments').addEventListener('drop', e => {
+  const li = e.target.closest && e.target.closest('li.movable');
+  if (dragFrom < 0 || !li) return;
+  e.preventDefault();
+  const from = dragFrom, to = +li.dataset.i, how = dropZone(e, li);
+  dragFrom = -1;
+  clearDrop();
+  moveSegments(from, to, how);
+});
+$('segments').addEventListener('dragend', () => { dragFrom = -1; clearDrop(); lastSegments = ''; render(); });
 
 function renderActions() {
   const ul = $('actions');
