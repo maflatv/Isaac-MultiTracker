@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { findIsaac } = require('../paths.js');
-const { BUNDLED, FILES, DIRS, SPRITES, isComplete } = require('../lib/resources.js');
+const { BUNDLED, FILES, DIRS, CHRISTMAS_DIR, SPRITES, isComplete } = require('../lib/resources.js');
 
 const EXTRACTOR = path.join('tools', 'ResourceExtractor', 'ResourceExtractor.exe');
 
@@ -49,6 +49,8 @@ function keepNeeded(src, dest) {
     fs.copyFileSync(from, path.join(staging, f));
   }
   for (const d of DIRS) fs.cpSync(path.join(src, d), path.join(staging, d), { recursive: true });
+  if (fs.existsSync(path.join(src, CHRISTMAS_DIR))) fs.cpSync(path.join(src, CHRISTMAS_DIR), path.join(staging, CHRISTMAS_DIR), { recursive: true });
+  else console.warn(`Falta ${CHRISTMAS_DIR}`);
   // El aviso de autoría no viene del juego: se conserva.
   const notice = path.join(dest, 'LEEME.txt');
   if (fs.existsSync(notice)) fs.copyFileSync(notice, path.join(staging, 'LEEME.txt'));

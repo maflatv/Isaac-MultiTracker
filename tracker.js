@@ -11,7 +11,7 @@ const { RunLog } = require('./lib/log.js');
 const { createAchievementIcons } = require('./lib/steamicons.js');
 const { COSTUMES, OWNER_SPRITES } = require('./lib/resources.js');
 const { SaveError, parseSave, summarize, listSaves, formatWarnings, fileSlot, engineSlot, fileKey, COUNTER_GOALS, WATCHED_ACHIEVEMENTS } = require('./lib/save.js');
-const { loadGameData, floorLabel, TRANSFORMS, TRANSFORM_GOAL } = require('./lib/gamedata.js');
+const { loadGameData, isChristmasItem, christmasIcon, floorLabel, TRANSFORMS, TRANSFORM_GOAL } = require('./lib/gamedata.js');
 const { loadModCatalog } = require('./lib/mods.js');
 const { LANGUAGES, resolve: resolveLanguage, t } = require('./app/i18n.js');
 const { Remote, normalizeCode, isCode, DEFAULT_RELAY } = require('./lib/remote.js');
@@ -439,9 +439,13 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
     const items = r.items.filter(i => !(info[i.id] && info[i.id].shown === false)).map(i => {
       const f = r.floors[i.floor];
       const m = modded(i.id) ? { entry: mods && mods.resolve(i.id, i.name) } : null;
-      const name = i.id < 0 ? glitchedName(i.name) : m ? i.name || (m.entry && m.entry.name) || `#${i.id}` : itemName(i.id, namesLang, i.name);
-      const icon = m && m.entry && m.entry.icon ? `icon/mod/${mods.key}/${m.entry.n}.png` : undefined;
-      return { id: i.id, name, icon, blind: i.blind, removed: i.removed, floor: i.floor, floorLabel: f ? floorLabel(f) : '', desc: m ? (m.entry && m.entry.desc) || '' : describe(i.id, lang), owner: i.owner, soul: !!i.soul, granted: !!i.granted, player: i.player || 0 };
+      // Objeto con aspecto navideño: conserva el nombre del log y dice de cuál es el resprite.
+      const christmas = isChristmasItem(i.id, i.name);
+      const name = i.id < 0 ? glitchedName(i.name) : m ? i.name || (m.entry && m.entry.name) || `#${i.id}` : christmas ? i.name : itemName(i.id, namesLang, i.name);
+      const icon = christmas ? `icon/christmas/${i.id}.png` : m && m.entry && m.entry.icon ? `icon/mod/${mods.key}/${m.entry.n}.png` : undefined;
+      const effect = m ? (m.entry && m.entry.desc) || '' : describe(i.id, lang);
+      const desc = christmas ? [t(lang, 'view.resprite', { name: itemName(i.id, namesLang) }), effect].filter(Boolean).join(' · ') : effect;
+      return { id: i.id, name, icon, blind: i.blind, removed: i.removed, floor: i.floor, floorLabel: f ? floorLabel(f) : '', desc, owner: i.owner, soul: !!i.soul, granted: !!i.granted, player: i.player || 0 };
     });
     // Personaje de mod: por su número en los mods de la partida o, si no se tienen, por el nombre que dio el log.
     const charName = c => characterName(c) || (mods && mods.players.get(c) && mods.players.get(c).name) || '';
@@ -799,6 +803,10 @@ function createTracker({ resDir, gameDir, steamUserdata, dataDir }, options = {}
     }
     let m;
     if (method === 'GET' && (m = /^\/icon\/item\/(-?\d+)\.png$/.exec(pathname))) return icon(itemIcon(+m[1]));
+    if (method === 'GET' && (m = /^\/icon\/christmas\/(\d+)\.png$/.exec(pathname))) {
+      const own = icon(christmasIcon(+m[1]));
+      return own.status === 200 ? own : icon(itemIcon(+m[1]));
+    }
     if (method === 'GET' && (m = /^\/icon\/mod\/([0-9a-f]{12})\/(\d+)\.png$/.exec(pathname))) return modIcon(m[1], +m[2]);
     if (method === 'GET' && (m = /^\/icon\/owner\/(\w+)\/(head|hair)\.png$/.exec(pathname)) && Object.hasOwn(OWNER_SPRITES, m[1]) && OWNER_SPRITES[m[1]][m[2]]) {
       return icon(path.join(COSTUMES, OWNER_SPRITES[m[1]][m[2]]));
